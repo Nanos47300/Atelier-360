@@ -90,4 +90,4 @@ $('save').onclick=()=>download('projet.atelier360',new Blob([JSON.stringify({for
 $('open').onclick=()=>$('file').click();$('file').onchange=async e=>{try{if(!ready)throw Error('Noyau en cours de chargement');const o=JSON.parse(await e.target.files[0].text());if(o.format!=='atelier360'||o.version!==1||!Array.isArray(o.ops))throw Error('Format non reconnu');transact(o.ops,true)}catch(err){fail(err)}finally{e.target.value=''}};
 $('step').onclick=()=>{try{if(solid)download('piece.step',solid.blobSTEP())}catch(e){fail(e)}};$('stl').onclick=()=>{try{if(solid)download('piece.stl',solid.blobSTL())}catch(e){fail(e)}};
 sync();resize();
-try{await initialize();ready=true;cancel();status.textContent='OpenCascade prêt';message('Créer une esquisse pour commencer.');window.atelier360Ready=true}catch(e){fail(e)}
+initialize().then(()=>{ready=true;cancel();status.textContent='OpenCascade prêt';message('Créer une esquisse pour commencer.');window.atelier360Ready=true}).catch(fail);
