@@ -1,0 +1,16 @@
+import {test,expect} from '@playwright/test';
+async function start(page){await page.goto('/');await expect(page.locator('#status')).toHaveText('OpenCascade prêt',{timeout:90000});await page.locator('#sketch').click();await page.locator('#xy').click();await page.locator('#finishSketch').click();await page.locator('#apply').click();await expect(page.locator('#timeline button')).toHaveCount(1);await expect(page.locator('#bodyTree')).toHaveText('Modèle actif')}
+test('rectangle, twelve BRep edges, fillet, native and STEP export',async({page})=>{
+ await start(page);await page.locator('#fillet').click();await expect(page.locator('#edges button')).toHaveCount(12);
+ await page.locator('#all').click();await expect(page.locator('#count')).toHaveText('12 arête(s)');await page.locator('#apply').click();await expect(page.locator('#timeline button')).toHaveCount(2);
+ const native=page.waitForEvent('download');await page.locator('#save').click();expect((await native).suggestedFilename()).toBe('projet.atelier360');
+ const step=page.waitForEvent('download');await page.locator('#step').click();expect((await step).suggestedFilename()).toBe('piece.step');
+ await page.locator('#undo').click();await expect(page.locator('#timeline button')).toHaveCount(1);
+ await page.locator('#chamfer').click();await page.locator('#all').click();await page.locator('#apply').click();await expect(page.locator('#timeline button')).toHaveCount(2);
+});
+test('select a real planar face and cut a circle',async({page})=>{
+ await start(page);await page.locator('[data-view=top]').click();await page.waitForTimeout(500);await page.locator('#sketch').click();
+ const b=await page.locator('#view canvas').boundingBox();await page.mouse.click(b.x+b.width/2,b.y+b.height/2);
+ await expect(page.locator('#shape')).toBeVisible();await page.locator('#shape').selectOption('circle');await page.locator('#w').fill('12');await page.locator('#finishSketch').click();await page.locator('#mode').selectOption('cut');await page.locator('#depth').fill('25');await page.locator('#apply').click();await expect(page.locator('#timeline button')).toHaveCount(2);
+ const stl=page.waitForEvent('download');await page.locator('#stl').click();expect((await stl).suggestedFilename()).toBe('piece.stl');
+});
