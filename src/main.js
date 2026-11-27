@@ -1,0 +1,93 @@
+import './style.css';
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {initialize,planes,rebuild,edgeDescriptors,faceDescriptors} from './cad.js';
+const $=id=>document.getElementById(id),copy=o=>JSON.parse(JSON.stringify(o));
+const viewport=$('view'),panel=$('panel'),notice=$('notice'),status=$('status'),canvas=$('sketchCanvas'),ctx=canvas.getContext('2d');
+const scene=new THREE.Scene();scene.background=new THREE.Color(0xdfe4ea);
+const camera=new THREE.PerspectiveCamera(42,1,.05,100000);camera.up.set(0,0,1);camera.position.set(125,-165,125);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(2,devicePixelRatio));viewport.append(renderer.domElement);
+const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.target.set(0,0,0);controls.mouseButtons={LEFT:THREE.MOUSE.ROTATE,MIDDLE:THREE.MOUSE.DOLLY,RIGHT:THREE.MOUSE.PAN};
+scene.add(new THREE.HemisphereLight(0xffffff,0x657484,2.4));const sun=new THREE.DirectionalLight(0xffffff,2.0);sun.position.set(150,-100,200);scene.add(sun);
+const grid=new THREE.GridHelper(1000,100,0x8597a7,0xb7c3ce);grid.rotation.x=Math.PI/2;scene.add(grid);
+const axes=new THREE.AxesHelper(80);scene.add(axes);
+const bodyGroup=new THREE.Group(),edgeGroup=new THREE.Group();scene.add(bodyGroup,edgeGroup);
+let ops=[],solid=null,mesh=null,edgeInfo=[],faceInfo=[],selected=new Set(),state='loading',draft=null,editIndex=-1,ready=false,down=null,sketchMap=null;
+const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
+function message(s=''){notice.textContent=s}
+function fmt(v){return +Number(v).toFixed(2)}
+function fail(e){message('Erreur : '+(e?.message||String(e)));status.textContent='Opération refusée'}
+function disposeGroup(g){for(const x of [...g.children]){x.geometry?.dispose();x.material?.dispose();g.remove(x)}}
+function label(op){return op.kind==='extrude'?(op.mode==='add'?'Extrusion +':'Découpe')+' '+op.depth+' mm':(op.kind==='fillet'?'Congé R':'Chanfrein ')+op.size+' mm'}
+function sync(){
+ const tree=$('tree'),tl=$('timeline');tree.replaceChildren();tl.replaceChildren();ops.forEach((op,i)=>{for(const root of [tree,tl]){const b=document.createElement('button');b.textContent=(i+1)+' · '+label(op);b.onclick=()=>edit(i);root.append(b)}});
+ $('bodyTree').textContent=solid?'Modèle actif':'Aucun corps';for(const id of ['step','stl','fillet','chamfer'])$(id).disabled=!ready||!solid;
+ $('extrude').disabled=!ready||!draft||state!=='sketch';$('sketch').disabled=!ready;$('undo').disabled=!ready||!ops.length;
+}
+function renderSolid(){
+ disposeGroup(bodyGroup);disposeGroup(edgeGroup);mesh=null;edgeInfo=[];faceInfo=[];selected.clear();
+ if(!solid){sync();return}
+ const f=solid.mesh({tolerance:.05,angularTolerance:.12}),e=solid.meshEdges({tolerance:.05,angularTolerance:.12});
+ edgeInfo=edgeDescriptors(solid);faceInfo=faceDescriptors(solid);
+ const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(f.vertices,3));geometry.setIndex(f.triangles);if(f.normals.length===f.vertices.length)geometry.setAttribute('normal',new THREE.Float32BufferAttribute(f.normals,3));else geometry.computeVertexNormals();
+ mesh=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color:0x819bb7,metalness:.15,roughness:.65,side:THREE.DoubleSide}));mesh.userData.groups=f.faceGroups;bodyGroup.add(mesh);
+ for(const g of e.edgeGroups){const geom=new THREE.BufferGeometry();geom.setAttribute('position',new THREE.Float32BufferAttribute(e.lines.slice(g.start*3,(g.start+g.count)*3),3));const line=new THREE.LineSegments(geom,new THREE.LineBasicMaterial({color:0x293d54}));line.userData.id=g.edgeId;edgeGroup.add(line)}
+ sync();
+}
+function transact(next,fit=false){
+ let candidate=null;try{candidate=rebuild(next);if(candidate){candidate.mesh();candidate.meshEdges()}const prev=solid;solid=candidate;ops=copy(next);if(prev)prev.delete();cancel();renderSolid();if(fit)fitView();status.textContent='Noyau CAO prêt · '+ops.length+' opération(s)';message('');return true}catch(e){if(candidate&&candidate!==solid)candidate.delete();fail(e);return false}
+}
+function resize(){const w=Math.max(1,viewport.clientWidth),h=Math.max(1,viewport.clientHeight);renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();if(state==='sketch'||state==='extrude')drawSketch()}
+new ResizeObserver(resize).observe(viewport);
+function animate(){requestAnimationFrame(animate);controls.update();renderer.render(scene,camera)}animate();
+function fitView(dir=null){
+ const box=new THREE.Box3().setFromObject(bodyGroup),c=box.isEmpty()?new THREE.Vector3():box.getCenter(new THREE.Vector3()),size=box.isEmpty()?100:box.getSize(new THREE.Vector3()).length();const v=dir?new THREE.Vector3(...dir):camera.position.clone().sub(controls.target).normalize();if(v.length()<.1)v.set(1,-1,1);
+ controls.target.copy(c);camera.position.copy(c).add(v.normalize().multiplyScalar(Math.max(10,size*1.65)));camera.lookAt(c);controls.update()
+}
+const views={iso:[1,-1,1],top:[0,0,1],bottom:[0,0,-1],front:[0,-1,0],back:[0,1,0],left:[-1,0,0],right:[1,0,0]};
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{if(state==='sketch'||state==='extrude')return;fitView(views[b.dataset.view])});
+$('fit').onclick=()=>fitView();$('grid').onclick=()=>{grid.visible=!grid.visible;axes.visible=grid.visible};
+function cancel(){state=ready?'idle':'loading';draft=null;editIndex=-1;selected.clear();$('overlay').hidden=true;controls.enabled=true;panel.innerHTML='<p>Choisis un outil dans la barre supérieure.</p>';paintEdges();sync()}
+function paintEdges(){for(const l of edgeGroup.children)l.material.color.set(selected.has(l.userData.id)?0xe57d14:0x293d54)}
+function choosePlane(){if(!ready)return;cancel();state='plane';panel.innerHTML='<h3>Créer une esquisse</h3><p>Sélectionne un plan d’origine ou clique sur une face plane du modèle.</p><div class="row"><button id="xy">XY</button><button id="xz">XZ</button><button id="yz">YZ</button></div><button id="cancel">Annuler</button>';for(const name of Object.keys(planes))$(name.toLowerCase()).onclick=()=>beginSketch(planes[name]);$('cancel').onclick=cancel;message('Sélectionner un plan ou une face plane.')}
+function beginSketch(plane,profile={type:'rectangle',u:0,v:0,w:60,d:40}){
+ state='sketch';draft={plane:copy(plane),profile:copy(profile)};$('overlay').hidden=false;controls.enabled=false;
+ panel.innerHTML='<h3>Esquisse</h3><label>Forme<select id="shape"><option value="rectangle">Rectangle</option><option value="circle">Cercle</option></select></label><label>Centre U (mm)<input id="u" type="number" step=".1"></label><label>Centre V (mm)<input id="v" type="number" step=".1"></label><label><span id="wl">Largeur</span> (mm)<input id="w" type="number" min=".1" step=".1"></label><label id="dl">Longueur (mm)<input id="d" type="number" min=".1" step=".1"></label><button id="finishSketch">Terminer l’esquisse</button> <button id="cancel">Annuler</button>';
+ $('shape').value=profile.type;for(const k of ['u','v','w','d'])$(k).value=profile[k];
+ function update(){draft.profile={type:$('shape').value,u:Number($('u').value),v:Number($('v').value),w:Number($('w').value),d:Number($('d').value)};$('wl').textContent=draft.profile.type==='circle'?'Diamètre':'Largeur';$('dl').hidden=draft.profile.type==='circle';drawSketch()}
+ for(const k of ['shape','u','v','w','d'])$(k).oninput=update;update();$('finishSketch').onclick=()=>extrudePanel();$('cancel').onclick=cancel;message('Clique pour positionner le centre, puis règle les cotes.');sync()
+}
+function drawSketch(){
+ if(!draft)return;const r=canvas.getBoundingClientRect(),W=r.width,H=r.height;if(W<1||H<1)return;const dpr=Math.min(2,devicePixelRatio);canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+ const p=draft.profile,s=Math.min(W,H)*.65/Math.max(100,Math.abs(p.u)*2+p.w,Math.abs(p.v)*2+p.d),cx=W/2,cy=H/2;sketchMap={s,cx,cy};ctx.fillStyle='#e8edf2';ctx.fillRect(0,0,W,H);
+ const step=10*s;ctx.strokeStyle='#cbd4df';ctx.lineWidth=1;for(let x=cx%step;x<W;x+=step){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=cy%step;y<H;y+=step){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+ ctx.strokeStyle='#c55858';ctx.beginPath();ctx.moveTo(0,cy);ctx.lineTo(W,cy);ctx.stroke();ctx.strokeStyle='#419859';ctx.beginPath();ctx.moveTo(cx,0);ctx.lineTo(cx,H);ctx.stroke();
+ const x=cx+p.u*s,y=cy-p.v*s;ctx.beginPath();if(p.w>0&&p.d>0&&[x,y,p.w,p.d].every(Number.isFinite)){if(p.type==='circle')ctx.arc(x,y,p.w*s/2,0,2*Math.PI);else ctx.rect(x-p.w*s/2,y-p.d*s/2,p.w*s,p.d*s);ctx.fillStyle='#5e99cd55';ctx.fill();ctx.strokeStyle='#276eac';ctx.lineWidth=2;ctx.stroke()}ctx.fillStyle='#38495b';ctx.font='14px system-ui';ctx.fillText('Esquisse · grille 10 mm',12,H-15)
+}
+canvas.addEventListener('pointerup',e=>{if(state!=='sketch'||!sketchMap)return;let r=canvas.getBoundingClientRect(),{s,cx,cy}=sketchMap;$('u').value=fmt((e.clientX-r.left-cx)/s);$('v').value=fmt((cy-e.clientY+r.top)/s);$('u').oninput()});
+function extrudePanel(existing=null){
+ if(!draft)return;state='extrude';panel.innerHTML='<h3>Extrusion</h3><label>Opération<select id="mode"><option value="add">Ajouter / joindre</option><option value="cut">Retirer de la matière</option></select></label><label>Distance (mm)<input id="depth" type="number" min=".1" step=".1" value="20"></label><button id="apply">Appliquer</button> <button id="back">Retour à l’esquisse</button> <button id="cancel">Annuler</button>';
+ $('mode').value=existing?.mode||'add';$('depth').value=existing?.depth??20;
+ $('apply').onclick=()=>{const op={kind:'extrude',...copy(draft),mode:$('mode').value,depth:Number($('depth').value)};let next=ops.slice();if(editIndex>=0)next[editIndex]=op;else next.push(op);transact(next,!solid)};
+ $('back').onclick=()=>beginSketch(draft.plane,draft.profile);$('cancel').onclick=cancel;sync();message('Définir la distance et le type d’extrusion.')
+}
+function edgeTool(kind){
+ if(!solid)return;cancel();state=kind;panel.innerHTML='<h3>'+(kind==='fillet'?'Congé':'Chanfrein')+'</h3><p>Cliquer les arêtes en 3D ou utiliser la liste.</p><div class="row"><button id="all">Tout</button><button id="none">Aucune</button></div><p id="count"></p><div class="edge-list" id="edges"></div><label>'+(kind==='fillet'?'Rayon':'Distance')+' (mm)<input id="size" type="number" min=".1" step=".1" value="2"></label><button id="apply">Appliquer</button> <button id="cancel">Annuler</button>';
+ $('all').onclick=()=>{selected=new Set(edgeInfo.map(e=>e.id));edgeButtons()};$('none').onclick=()=>{selected.clear();edgeButtons()};$('apply').onclick=()=>{const keys=edgeInfo.filter(e=>selected.has(e.id)).map(e=>e.key);if(!keys.length){message('Sélectionne au moins une arête.');return}transact([...ops,{kind,size:Number($('size').value),edges:keys}])};$('cancel').onclick=cancel;edgeButtons();message('Sélection multiple des arêtes.')
+}
+function edgeButtons(){if(!['fillet','chamfer'].includes(state))return;const root=$('edges');root.replaceChildren();edgeInfo.forEach((e,i)=>{const b=document.createElement('button');b.textContent=i+1;b.classList.toggle('active',selected.has(e.id));b.onclick=()=>toggle(e.id);root.append(b)});$('count').textContent=selected.size+' arête(s)';$('apply').disabled=!selected.size;paintEdges()}
+function toggle(id){if(selected.has(id))selected.delete(id);else selected.add(id);edgeButtons()}
+renderer.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY]});
+renderer.domElement.addEventListener('pointerup',e=>{if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5)return;const r=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1);ray.setFromCamera(pointer,camera);
+ if(state==='plane'&&mesh){const hit=ray.intersectObject(mesh)[0];if(hit){const g=mesh.userData.groups.find(g=>hit.faceIndex*3>=g.start&&hit.faceIndex*3<g.start+g.count),face=faceInfo.find(f=>f.id===g?.faceId);if(face?.plane)beginSketch(face.plane);else message('Choisir une face plane.')}}else if(['fillet','chamfer'].includes(state)){ray.params.Line.threshold=camera.position.distanceTo(controls.target)*.009;const hit=ray.intersectObjects(edgeGroup.children)[0];if(hit)toggle(hit.object.userData.id)}
+});
+function edit(i){const op=ops[i];if(op.kind!=='extrude'){message('Pour modifier cette finition, annule-la puis sélectionne de nouveau les arêtes.');return}cancel();editIndex=i;beginSketch(op.plane,op.profile)}
+function download(name,blob){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
+$('sketch').onclick=choosePlane;$('extrude').onclick=()=>extrudePanel();$('fillet').onclick=()=>edgeTool('fillet');$('chamfer').onclick=()=>edgeTool('chamfer');
+document.querySelectorAll('[data-plane]').forEach(b=>b.onclick=()=>{if(ready){cancel();beginSketch(planes[b.dataset.plane])}});
+$('undo').onclick=()=>transact(ops.slice(0,-1));$('new').onclick=()=>{if(ready&&(!ops.length||confirm('Créer un projet vide sans enregistrer ?')))transact([],true)};
+$('save').onclick=()=>download('projet.atelier360',new Blob([JSON.stringify({format:'atelier360',version:1,ops},null,2)],{type:'application/json'}));
+$('open').onclick=()=>$('file').click();$('file').onchange=async e=>{try{if(!ready)throw Error('Noyau en cours de chargement');const o=JSON.parse(await e.target.files[0].text());if(o.format!=='atelier360'||o.version!==1||!Array.isArray(o.ops))throw Error('Format non reconnu');transact(o.ops,true)}catch(err){fail(err)}finally{e.target.value=''}};
+$('step').onclick=()=>{try{if(solid)download('piece.step',solid.blobSTEP())}catch(e){fail(e)}};$('stl').onclick=()=>{try{if(solid)download('piece.stl',solid.blobSTL())}catch(e){fail(e)}};
+sync();resize();
+try{await initialize();ready=true;cancel();status.textContent='OpenCascade prêt';message('Créer une esquisse pour commencer.');window.atelier360Ready=true}catch(e){fail(e)}
