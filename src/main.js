@@ -50,26 +50,80 @@ $('fit').onclick=()=>fitView();$('grid').onclick=()=>{grid.visible=!grid.visible
 function cancel(){state=ready?'idle':'loading';draft=null;editIndex=-1;selected.clear();$('overlay').hidden=true;controls.enabled=true;panel.innerHTML='<p>Choisis un outil dans la barre supérieure.</p>';paintEdges();sync()}
 function paintEdges(){for(const l of edgeGroup.children)l.material.color.set(selected.has(l.userData.id)?0xe57d14:0x293d54)}
 function choosePlane(){if(!ready)return;cancel();state='plane';panel.innerHTML='<h3>Créer une esquisse</h3><p>Sélectionne un plan d’origine ou clique sur une face plane du modèle.</p><div class="row"><button id="xy">XY</button><button id="xz">XZ</button><button id="yz">YZ</button></div><button id="cancel">Annuler</button>';for(const name of Object.keys(planes))$(name.toLowerCase()).onclick=()=>beginSketch(planes[name]);$('cancel').onclick=cancel;message('Sélectionner un plan ou une face plane.')}
-function beginSketch(plane,profile={type:'rectangle',u:0,v:0,w:60,d:40}){
- state='sketch';draft={plane:copy(plane),profile:copy(profile)};$('overlay').hidden=false;controls.enabled=false;
+function beginSketch(plane,profile={type:'rectangle',u:0,v:0,w:60,d:40},reference=null){
+ state='sketch';draft={plane:copy(plane),profile:copy(profile),reference};$('overlay').hidden=false;controls.enabled=false;
  panel.innerHTML='<h3>Esquisse</h3><label>Forme<select id="shape"><option value="rectangle">Rectangle</option><option value="circle">Cercle</option></select></label><label>Centre U (mm)<input id="u" type="number" step=".1"></label><label>Centre V (mm)<input id="v" type="number" step=".1"></label><label><span id="wl">Largeur</span> (mm)<input id="w" type="number" min=".1" step=".1"></label><label id="dl">Longueur (mm)<input id="d" type="number" min=".1" step=".1"></label><button id="finishSketch">Terminer l’esquisse</button> <button id="cancel">Annuler</button>';
  $('shape').value=profile.type;for(const k of ['u','v','w','d'])$(k).value=profile[k];
  function update(){draft.profile={type:$('shape').value,u:Number($('u').value),v:Number($('v').value),w:Number($('w').value),d:Number($('d').value)};$('wl').textContent=draft.profile.type==='circle'?'Diamètre':'Largeur';$('dl').hidden=draft.profile.type==='circle';drawSketch()}
  for(const k of ['shape','u','v','w','d'])$(k).oninput=update;update();$('finishSketch').onclick=()=>extrudePanel();$('cancel').onclick=cancel;message('Clique pour positionner le centre, puis règle les cotes.');sync()
 }
+function projectSketchFace(group,plane){
+ const {position}=mesh.geometry.attributes;
+ const indices=mesh.geometry.index;
+ const x=new THREE.Vector3(...plane.x);
+ const y=new THREE.Vector3(...plane.n).cross(x);
+ const origin=new THREE.Vector3(...plane.origin);
+ const point=new THREE.Vector3();
+ const vertices=new Map();
+ const boundary=new Map();
+ const triangles=[];
+ let extent=0;
+
+ for(let i=group.start;i<group.start+group.count;i+=3){
+  const ids=[indices.getX(i),indices.getX(i+1),indices.getX(i+2)];
+  triangles.push(ids.map(id=>{
+   if(!vertices.has(id)){
+    point.fromBufferAttribute(position,id).sub(origin);
+    const projected=[point.dot(x),point.dot(y)];
+    vertices.set(id,projected);
+    extent=Math.max(extent,...projected.map(Math.abs));
+   }
+   return vertices.get(id);
+  }));
+  ids.forEach((id,j)=>{
+   const next=ids[(j+1)%3];
+   const key=id<next?id+':'+next:next+':'+id;
+   if(boundary.has(key))boundary.delete(key);
+   else boundary.set(key,[vertices.get(id),vertices.get(next)]);
+  });
+ }
+ return {triangles,boundary:[...boundary.values()],extent};
+}
+
+function drawSketchFace(reference,s,cx,cy){
+ function trace(points){
+  points.forEach(([u,v],index)=>{
+   if(index===0)ctx.moveTo(cx+u*s,cy-v*s);
+   else ctx.lineTo(cx+u*s,cy-v*s);
+  });
+ }
+ ctx.beginPath();
+ for(const triangle of reference.triangles){trace(triangle);ctx.closePath()}
+ ctx.fillStyle='#819bb766';
+ ctx.fill();
+ ctx.beginPath();
+ for(const edge of reference.boundary)trace(edge);
+ ctx.strokeStyle='#536d87';
+ ctx.lineWidth=1.5;
+ ctx.stroke();
+ ctx.lineWidth=1;
+}
+
 function drawSketch(){
  if(!draft)return;const r=canvas.getBoundingClientRect(),W=r.width,H=r.height;if(W<1||H<1)return;const dpr=Math.min(2,devicePixelRatio);canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
- const p=draft.profile,s=Math.min(W,H)*.65/Math.max(100,Math.abs(p.u)*2+p.w,Math.abs(p.v)*2+p.d),cx=W/2,cy=H/2;sketchMap={s,cx,cy};ctx.fillStyle='#e8edf2';ctx.fillRect(0,0,W,H);
- const step=10*s;ctx.strokeStyle='#cbd4df';ctx.lineWidth=1;for(let x=cx%step;x<W;x+=step){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=cy%step;y<H;y+=step){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+ const p=draft.profile,s=Math.min(W,H)*.65/Math.max(100,Math.abs(p.u)*2+p.w,Math.abs(p.v)*2+p.d,2*(draft.reference?.extent??0)),cx=W/2,cy=H/2;sketchMap={s,cx,cy};ctx.fillStyle='#e8edf2';ctx.fillRect(0,0,W,H);
+ if(draft.reference)drawSketchFace(draft.reference,s,cx,cy);
+ const gridSpacing=10*Math.max(1,Math.ceil(6/(10*s)));
+ const step=gridSpacing*s;ctx.strokeStyle='#cbd4df';ctx.lineWidth=1;for(let x=cx%step;x<W;x+=step){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=cy%step;y<H;y+=step){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
  ctx.strokeStyle='#c55858';ctx.beginPath();ctx.moveTo(0,cy);ctx.lineTo(W,cy);ctx.stroke();ctx.strokeStyle='#419859';ctx.beginPath();ctx.moveTo(cx,0);ctx.lineTo(cx,H);ctx.stroke();
- const x=cx+p.u*s,y=cy-p.v*s;ctx.beginPath();if(p.w>0&&p.d>0&&[x,y,p.w,p.d].every(Number.isFinite)){if(p.type==='circle')ctx.arc(x,y,p.w*s/2,0,2*Math.PI);else ctx.rect(x-p.w*s/2,y-p.d*s/2,p.w*s,p.d*s);ctx.fillStyle='#5e99cd55';ctx.fill();ctx.strokeStyle='#276eac';ctx.lineWidth=2;ctx.stroke()}ctx.fillStyle='#38495b';ctx.font='14px system-ui';ctx.fillText('Esquisse · grille 10 mm',12,H-15)
+ const x=cx+p.u*s,y=cy-p.v*s;ctx.beginPath();if(p.w>0&&p.d>0&&[x,y,p.w,p.d].every(Number.isFinite)){if(p.type==='circle')ctx.arc(x,y,p.w*s/2,0,2*Math.PI);else ctx.rect(x-p.w*s/2,y-p.d*s/2,p.w*s,p.d*s);ctx.fillStyle='#5e99cd55';ctx.fill();ctx.strokeStyle='#276eac';ctx.lineWidth=2;ctx.stroke()}ctx.fillStyle='#38495b';ctx.font='14px system-ui';ctx.fillText('Esquisse · grille '+gridSpacing+' mm',12,H-15)
 }
 canvas.addEventListener('pointerup',e=>{if(state!=='sketch'||!sketchMap)return;let r=canvas.getBoundingClientRect(),{s,cx,cy}=sketchMap;$('u').value=fmt((e.clientX-r.left-cx)/s);$('v').value=fmt((cy-e.clientY+r.top)/s);$('u').oninput()});
 function extrudePanel(existing=null){
  if(!draft)return;state='extrude';panel.innerHTML='<h3>Extrusion</h3><label>Opération<select id="mode"><option value="add">Ajouter / joindre</option><option value="cut">Retirer de la matière</option></select></label><label>Distance (mm)<input id="depth" type="number" min=".1" step=".1" value="20"></label><button id="apply">Appliquer</button> <button id="back">Retour à l’esquisse</button> <button id="cancel">Annuler</button>';
  $('mode').value=existing?.mode||'add';$('depth').value=existing?.depth??20;
- $('apply').onclick=()=>{const op={kind:'extrude',...copy(draft),mode:$('mode').value,depth:Number($('depth').value)};let next=ops.slice();if(editIndex>=0)next[editIndex]=op;else next.push(op);transact(next,!solid)};
- $('back').onclick=()=>beginSketch(draft.plane,draft.profile);$('cancel').onclick=cancel;sync();message('Définir la distance et le type d’extrusion.')
+ $('apply').onclick=()=>{const op={kind:'extrude',plane:copy(draft.plane),profile:copy(draft.profile),mode:$('mode').value,depth:Number($('depth').value)};let next=ops.slice();if(editIndex>=0)next[editIndex]=op;else next.push(op);transact(next,!solid)};
+ $('back').onclick=()=>beginSketch(draft.plane,draft.profile,draft.reference);$('cancel').onclick=cancel;sync();message('Définir la distance et le type d’extrusion.')
 }
 function edgeTool(kind){
  if(!solid)return;cancel();state=kind;panel.innerHTML='<h3>'+(kind==='fillet'?'Congé':'Chanfrein')+'</h3><p>Cliquer les arêtes en 3D ou utiliser la liste.</p><div class="row"><button id="all">Tout</button><button id="none">Aucune</button></div><p id="count"></p><div class="edge-list" id="edges"></div><label>'+(kind==='fillet'?'Rayon':'Distance')+' (mm)<input id="size" type="number" min=".1" step=".1" value="2"></label><button id="apply">Appliquer</button> <button id="cancel">Annuler</button>';
@@ -79,7 +133,7 @@ function edgeButtons(){if(!['fillet','chamfer'].includes(state))return;const roo
 function toggle(id){if(selected.has(id))selected.delete(id);else selected.add(id);edgeButtons()}
 renderer.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY]});
 renderer.domElement.addEventListener('pointerup',e=>{if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5)return;const r=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1);ray.setFromCamera(pointer,camera);
- if(state==='plane'&&mesh){const hit=ray.intersectObject(mesh)[0];if(hit){const g=mesh.userData.groups.find(g=>hit.faceIndex*3>=g.start&&hit.faceIndex*3<g.start+g.count),face=faceInfo.find(f=>f.id===g?.faceId);if(face?.plane)beginSketch(face.plane);else message('Choisir une face plane.')}}else if(['fillet','chamfer'].includes(state)){ray.params.Line.threshold=camera.position.distanceTo(controls.target)*.009;const hit=ray.intersectObjects(edgeGroup.children)[0];if(hit)toggle(hit.object.userData.id)}
+ if(state==='plane'&&mesh){const hit=ray.intersectObject(mesh)[0];if(hit){const g=mesh.userData.groups.find(g=>hit.faceIndex*3>=g.start&&hit.faceIndex*3<g.start+g.count),face=faceInfo.find(f=>f.id===g?.faceId);if(face?.plane)beginSketch(face.plane,undefined,projectSketchFace(g,face.plane));else message('Choisir une face plane.')}}else if(['fillet','chamfer'].includes(state)){ray.params.Line.threshold=camera.position.distanceTo(controls.target)*.009;const hit=ray.intersectObjects(edgeGroup.children)[0];if(hit)toggle(hit.object.userData.id)}
 });
 function edit(i){const op=ops[i];if(op.kind!=='extrude'){message('Pour modifier cette finition, annule-la puis sélectionne de nouveau les arêtes.');return}cancel();editIndex=i;beginSketch(op.plane,op.profile)}
 function download(name,blob){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
