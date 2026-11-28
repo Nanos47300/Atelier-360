@@ -28,7 +28,7 @@ function label(op){if(op.kind==='revolve')return (op.mode==='cut'?'Découpe par 
 function sync(){
  const tree=$('tree'),tl=$('timeline');tree.replaceChildren();tl.replaceChildren();ops.forEach((op,i)=>{for(const root of [tree,tl]){const b=document.createElement('button');b.textContent=(i+1)+' · '+label(op);b.onclick=()=>edit(i);root.append(b)}});
  $('bodyTree').textContent=solid?'Modèle actif':'Aucun corps';for(const id of ['step','stl','fillet','chamfer'])$(id).disabled=!ready||!solid;
- $('extrude').disabled=!ready||!draft||state!=='sketch';$('sketch').disabled=!ready;$('undo').disabled=!ready||!ops.length;
+ $('extrude').disabled=$('revolve-tool').disabled=!ready||!draft||state!=='sketch';$('sketch').disabled=!ready;$('undo').disabled=!ready||!ops.length;
 }
 function renderSolid(){
  disposeGroup(bodyGroup);disposeGroup(edgeGroup);mesh=null;edgeInfo=[];faceInfo=[];selected.clear();
@@ -67,7 +67,7 @@ function beginSketch(plane,profile={type:'rectangle',u:0,v:0,w:60,d:40},referenc
   if(existing?.kind==='revolve')revolvePanel(existing);
   else extrudePanel(existing);
  };
- $('revolve').onclick=()=>revolvePanel(ops[editIndex]?.kind==='revolve'?ops[editIndex]:null);
+ $('revolve').onclick=openRevolvePanel;
  $('cancel').onclick=cancel;sync()
 }
 function sketchBasis(){
@@ -237,6 +237,11 @@ function extrudePanel(existing=null){
  message('Définir la distance et le type d’extrusion.');
 }
 
+function openRevolvePanel(){
+ const existing=ops[editIndex];
+ revolvePanel(existing?.kind==='revolve'?existing:null);
+}
+
 function revolvePanel(existing=null){
  if(!draft)return;
  sketchOperationPanel('Révolution','<label>Axe dans l’esquisse<select id="axis"><option value="u">Parallèle à U (horizontal)</option><option value="v">Parallèle à V (vertical)</option></select></label><label>Position de l’axe sur <span id="axis-coordinate"></span> (mm)<input id="axis-offset" type="number" step="any"></label><label>Angle (°)<input id="angle" type="number" max="360" step="any"></label>',existing,
@@ -265,6 +270,7 @@ renderer.domElement.addEventListener('pointerup',e=>{if(!down||Math.hypot(e.clie
 });
 function edit(i){const op=ops[i];if(op.kind!=='extrude'&&op.kind!=='revolve'){message('Pour modifier cette finition, annule-la puis sélectionne de nouveau les arêtes.');return}cancel();editIndex=i;beginSketch(op.plane,op.profile)}
 function download(name,blob){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
+$('revolve-tool').onclick=openRevolvePanel;
 $('sketch').onclick=choosePlane;$('extrude').onclick=()=>extrudePanel();$('fillet').onclick=()=>edgeTool('fillet');$('chamfer').onclick=()=>edgeTool('chamfer');
 document.querySelectorAll('[data-plane]').forEach(b=>b.onclick=()=>{if(ready){cancel();beginSketch(planes[b.dataset.plane])}});
 $('undo').onclick=()=>transact(ops.slice(0,-1));$('new').onclick=()=>{if(ready&&(!ops.length||confirm('Créer un projet vide sans enregistrer ?')))transact([],true)};

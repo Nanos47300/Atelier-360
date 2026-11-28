@@ -38,7 +38,7 @@ test('create and edit a revolution from a sketch',async({page})=>{
  await expect(page.locator('#status')).toHaveText('OpenCascade prêt',{timeout:90000});
  await page.locator('#sketch').click();
  await page.locator('#xz').click();
- await page.locator('#revolve').click();
+ await page.getByRole('group',{name:'Volume'}).getByRole('button',{name:'Révolution'}).click();
  await page.locator('#apply').click();
  await expect(page.locator('#notice')).toContainText('L’axe traverse le profil');
  await page.locator('#axis-offset').fill('-30');
