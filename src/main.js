@@ -20,6 +20,14 @@ const sketchPreview=new THREE.LineLoop(new THREE.BufferGeometry(),new THREE.Line
 sketchPreview.visible=false;
 sketchPreview.renderOrder=10;
 scene.add(sketchPreview);
+const modelCenter=new THREE.Vector3();
+const centerMarker=new THREE.Points(
+ new THREE.BufferGeometry().setFromPoints([new THREE.Vector3()]),
+ new THREE.PointsMaterial({color:0xe07819,size:9,sizeAttenuation:false,depthTest:false,transparent:true})
+);
+centerMarker.visible=false;
+centerMarker.renderOrder=11;
+scene.add(centerMarker);
 let sketch3d=false,sketchDrag=null;
 function message(s=''){notice.textContent=s}
 function fmt(v){return +Number(v).toFixed(2)}
@@ -33,11 +41,14 @@ function sync(){
 }
 function renderSolid(){
  disposeGroup(bodyGroup);disposeGroup(edgeGroup);mesh=null;edgeInfo=[];faceInfo=[];selected.clear();
+ centerMarker.visible=Boolean(solid);
  if(!solid){sync();return}
  const f=solid.mesh({tolerance:.05,angularTolerance:.12}),e=solid.meshEdges({tolerance:.05,angularTolerance:.12});
  edgeInfo=edgeDescriptors(solid);faceInfo=faceDescriptors(solid);
  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(f.vertices,3));geometry.setIndex(f.triangles);if(f.normals.length===f.vertices.length)geometry.setAttribute('normal',new THREE.Float32BufferAttribute(f.normals,3));else geometry.computeVertexNormals();
  mesh=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color:0x819bb7,metalness:.15,roughness:.65,side:THREE.DoubleSide}));mesh.userData.groups=f.faceGroups;bodyGroup.add(mesh);
+ new THREE.Box3().setFromObject(bodyGroup).getCenter(modelCenter);
+ centerMarker.position.copy(modelCenter);
  for(const g of e.edgeGroups){const geom=new THREE.BufferGeometry();geom.setAttribute('position',new THREE.Float32BufferAttribute(e.lines.slice(g.start*3,(g.start+g.count)*3),3));const line=new THREE.LineSegments(geom,new THREE.LineBasicMaterial({color:0x293d54}));line.userData.id=g.edgeId;edgeGroup.add(line)}
  sync();
 }
@@ -59,10 +70,18 @@ function paintEdges(){for(const l of edgeGroup.children)l.material.color.set(sel
 function choosePlane(){if(!ready)return;cancel();state='plane';panel.innerHTML='<h3>Créer une esquisse</h3><p>Sélectionne un plan d’origine ou clique sur une face plane du modèle.</p><div class="row"><button id="xy">XY</button><button id="xz">XZ</button><button id="yz">YZ</button></div><button id="cancel">Annuler</button>';for(const name of Object.keys(planes))$(name.toLowerCase()).onclick=()=>beginSketch(planes[name]);$('cancel').onclick=cancel;message('Sélectionner un plan ou une face plane.')}
 function beginSketch(plane,profile={type:'rectangle',u:0,v:0,w:60,d:40},reference=null){
  state='sketch';draft={plane:copy(plane),profile:copy(profile),reference};$('overlay').hidden=false;controls.enabled=false;
- panel.innerHTML='<h3>Esquisse</h3><label>Forme<select id="shape"><option value="rectangle">Rectangle</option><option value="circle">Cercle</option><option value="triangle">Triangle</option><option value="diamond">Losange</option><option value="hexagon">Hexagone</option></select></label><label>Centre U (mm)<input id="u" type="number" step=".1"></label><label>Centre V (mm)<input id="v" type="number" step=".1"></label><label><span id="wl">Largeur</span> (mm)<input id="w" type="number" min=".1" step=".1"></label><label id="dl">Longueur (mm)<input id="d" type="number" min=".1" step=".1"></label><button id="sketch3d" type="button">Placer en 3D</button> <button id="finishSketch">Terminer l’esquisse</button> <button id="revolve">Révolution</button> <button id="cancel">Annuler</button>';
+ panel.innerHTML='<h3>Esquisse</h3><label>Forme<select id="shape"><option value="rectangle">Rectangle</option><option value="circle">Cercle</option><option value="triangle">Triangle</option><option value="diamond">Losange</option><option value="hexagon">Hexagone</option></select></label><label>Centre U (mm)<input id="u" type="number" step=".1"></label><label>Centre V (mm)<input id="v" type="number" step=".1"></label><label><span id="wl">Largeur</span> (mm)<input id="w" type="number" min=".1" step=".1"></label><label id="dl">Longueur (mm)<input id="d" type="number" min=".1" step=".1"></label><button id="sketch3d" type="button">Placer en 3D</button> <button id="align-center" type="button" hidden>Aligner au centre de la pièce</button> <button id="finishSketch">Terminer l’esquisse</button> <button id="revolve">Révolution</button> <button id="cancel">Annuler</button>';
  $('shape').value=profile.type;for(const k of ['u','v','w','d'])$(k).value=profile[k];
  function update(){draft.profile={type:$('shape').value,u:Number($('u').value),v:Number($('v').value),w:Number($('w').value),d:Number($('d').value)};$('wl').textContent=draft.profile.type==='circle'?'Diamètre':'Largeur';$('dl').hidden=draft.profile.type==='circle';drawSketch()}
  for(const k of ['shape','u','v','w','d'])$(k).oninput=update;$('sketch3d').onclick=()=>{sketch3d=!sketch3d;updateSketchView()};
+ $('align-center').hidden=!solid;
+ $('align-center').onclick=()=>{
+  const center=projectModelCenter();
+  if(!center)return;
+  $('u').value=center[0];
+  $('v').value=center[1];
+  update();
+ };
  updateSketchView();update();$('finishSketch').onclick=()=>{
   const existing=ops[editIndex];
   if(existing?.kind==='revolve')revolvePanel(existing);
@@ -75,6 +94,22 @@ function sketchBasis(){
  const x=new THREE.Vector3(...draft.plane.x);
  const normal=new THREE.Vector3(...draft.plane.n);
  return {x,y:normal.clone().cross(x),normal,origin:new THREE.Vector3(...draft.plane.origin)};
+}
+
+function projectModelCenter(){
+ if(!solid)return null;
+ const {x,y,origin}=sketchBasis();
+ const offset=modelCenter.clone().sub(origin);
+ return [offset.dot(x),offset.dot(y)].map(value=>Math.round(value*1e6)/1e6);
+}
+
+function drawCenterMark(x,y,color){
+ ctx.beginPath();
+ ctx.moveTo(x-5,y);ctx.lineTo(x+5,y);
+ ctx.moveTo(x,y-5);ctx.lineTo(x,y+5);
+ ctx.strokeStyle=color;
+ ctx.lineWidth=2;
+ ctx.stroke();
 }
 
 function updateSketchView(){
@@ -271,7 +306,9 @@ function drawSketch(){
  sketchPreview.visible=false;
  const r=canvas.getBoundingClientRect(),W=r.width,H=r.height;if(W<1||H<1)return;const dpr=Math.min(2,devicePixelRatio);canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
  const axis=$('axis')?.value,offset=$('axis-offset')?.valueAsNumber;
- const p=draft.profile,s=Math.min(W,H)*.65/Math.max(100,Number.isFinite(offset)?2*Math.abs(offset):0,Math.abs(p.u)*2+p.w,Math.abs(p.v)*2+p.d,2*(draft.reference?.extent??0)),cx=W/2,cy=H/2;sketchMap={s,cx,cy};ctx.fillStyle='#e8edf2';ctx.fillRect(0,0,W,H);
+ const center=projectModelCenter();
+ const centerExtent=center?2*Math.max(...center.map(Math.abs)):0;
+ const p=draft.profile,s=Math.min(W,H)*.65/Math.max(100,centerExtent,Number.isFinite(offset)?2*Math.abs(offset):0,Math.abs(p.u)*2+p.w,Math.abs(p.v)*2+p.d,2*(draft.reference?.extent??0)),cx=W/2,cy=H/2;sketchMap={s,cx,cy};ctx.fillStyle='#e8edf2';ctx.fillRect(0,0,W,H);
  if(draft.reference)drawSketchFace(draft.reference,s,cx,cy);
  const gridSpacing=10*Math.max(1,Math.ceil(6/(10*s)));
  const step=gridSpacing*s;ctx.strokeStyle='#cbd4df';ctx.lineWidth=1;for(let x=cx%step;x<W;x+=step){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=cy%step;y<H;y+=step){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
@@ -289,8 +326,11 @@ function drawSketch(){
   });
   ctx.closePath();
  }ctx.fillStyle='#5e99cd55';ctx.fill();ctx.strokeStyle='#276eac';ctx.lineWidth=2;ctx.stroke();
+  drawCenterMark(x,y,'#276eac');
   if(state==='sketch')drawSketchDimensions(p,x,y,cx,cy,s,W,H);
- }ctx.fillStyle='#38495b';ctx.font='14px system-ui';ctx.fillText('Esquisse · grille '+gridSpacing+' mm',12,H-15)
+ }
+ if(center)drawCenterMark(cx+center[0]*s,cy-center[1]*s,'#be5d0d');
+ ctx.fillStyle='#38495b';ctx.font='14px system-ui';ctx.fillText('Esquisse · grille '+gridSpacing+' mm',12,H-15)
 }
 canvas.addEventListener('pointerup',e=>{if(state!=='sketch'||!sketchMap)return;let r=canvas.getBoundingClientRect(),{s,cx,cy}=sketchMap;$('u').value=fmt((e.clientX-r.left-cx)/s);$('v').value=fmt((cy-e.clientY+r.top)/s);$('u').oninput()});
 function sketchOperationPanel(title,fields,existing,readOperation){

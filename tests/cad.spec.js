@@ -106,3 +106,22 @@ test('edit size and position from the 2D drawing dimensions',async({page})=>{
  await page.locator('#apply').click();
  await expect(page.locator('#bodyTree')).toHaveText('Modèle actif');
 });
+
+test('align a sketch with the projected model center',async({page})=>{
+ await page.goto('/');
+ await expect(page.locator('#status')).toHaveText('OpenCascade prêt',{timeout:90000});
+ await page.locator('#sketch').click();
+ await page.locator('#xy').click();
+ await expect(page.locator('#align-center')).toBeHidden();
+ await page.locator('#u').fill('15');
+ await page.locator('#v').fill('-8');
+ await page.locator('#finishSketch').click();
+ await page.locator('#apply').click();
+ await page.locator('#sketch').click();
+ await page.locator('#xy').click();
+ await page.locator('#align-center').click();
+ await expect(page.locator('#u')).toHaveValue('15');
+ await expect(page.locator('#v')).toHaveValue('-8');
+ await expect(page.locator('#dimension-u')).toHaveText('U 15 mm');
+ await expect(page.locator('#dimension-v')).toHaveText('V -8 mm');
+});
