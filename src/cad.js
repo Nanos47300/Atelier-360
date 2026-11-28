@@ -22,10 +22,54 @@ function tool(op){
  const p=new Plane(origin,plane.x,plane.n);
  try{const sk=profile.type==='circle'?sketchCircle(profile.w/2,{plane:p}):sketchRectangle(profile.w,profile.d,{plane:p});return sk.extrude(mode==='cut'?-depth:depth)}finally{p.delete()}
 }
+function unfinishedEdge(key, originalEdges) {
+ const exact=originalEdges.filter(edge=>edge.key===key);
+ if(exact.length) return exact.length===1?exact[0]:null;
+
+ const [type, endpoints]=JSON.parse(key);
+ if(type!=='LINE') return null;
+ const candidates=originalEdges.filter(({key:originalKey})=>{
+  const [originalType,[start,end]]=JSON.parse(originalKey);
+  if(originalType!=='LINE') return false;
+  const direction=plus(end,start,-1);
+  const length=Math.hypot(...direction);
+  if(length<1e-4) return false;
+  const unit=direction.map(value=>value/length);
+  return endpoints.every(point=>{
+   const offset=plus(point,start,-1);
+   const distance=offset.reduce((sum,value,i)=>sum+value*unit[i],0);
+   return distance>=-1e-4&&distance<=length+1e-4&&Math.hypot(...plus(offset,unit,-distance))<=1e-4;
+  });
+ });
+ return candidates.length===1?candidates[0]:null;
+}
+
+function retryFilletRun(ops, index) {
+ let start=index;
+ while(start>0&&ops[start-1].kind==='fillet') start--;
+ if(start===index) return null;
+
+ const base=rebuild(ops.slice(0,start));
+ try {
+  const edges=edgeDescriptors(base);
+  const radii=new Map();
+  for(const {edges:keys,size} of ops.slice(start,index+1)){
+   for(const key of new Set(keys)){
+    const edge=unfinishedEdge(key,edges);
+    if(!edge||radii.has(edge.id)) return null;
+    radii.set(edge.id,size);
+   }
+  }
+  return base.fillet(edge=>radii.get(edge.hashCode)??0);
+ } finally {
+  base.delete();
+ }
+}
+
 export function rebuild(ops){
  let shape=null;
  try{
- for(const op of ops){
+ for(const [index,op] of ops.entries()){
   let next;
   if(op.kind==='extrude'){
    if(!['add','cut'].includes(op.mode)||(!shape&&op.mode==='cut'))throw Error('Créer un corps avant de découper.');
@@ -35,7 +79,18 @@ export function rebuild(ops){
    if(!shape||!Number.isFinite(op.size)||op.size<=0)throw Error('Dimension de finition invalide.');
    const es=edgeDescriptors(shape),wanted=new Set(op.edges),chosen=es.filter(e=>wanted.has(e.key));
    if(!wanted.size||chosen.length!==wanted.size)throw Error('Arêtes modifiées ou ambiguës : sélectionner de nouveau après modification de la géométrie.');
-   const ids=new Set(chosen.map(e=>e.id));next=shape[op.kind](op.size,f=>f.when(({element})=>ids.has(element.hashCode)));
+   const ids=new Set(chosen.map(e=>e.id));
+   try {
+    next=shape[op.kind](op.size,f=>f.when(({element})=>ids.has(element.hashCode)));
+   } catch {
+    if(op.kind==='fillet'){
+     // Rebuild the corner together when a trimmed edge cannot be rounded on its own.
+     try { next=retryFilletRun(ops,index); } catch { /* The kernel rejected the combined corner. */ }
+    }
+    if(!next) throw Error(op.kind==='fillet'
+     ? 'Congé impossible sur cette sélection. Essaie un rayon plus petit ou sélectionne une arête vive.'
+     : 'Chanfrein impossible sur cette sélection. Vérifie les arêtes et la distance.');
+   }
   }else throw Error('Opération inconnue.');
   if(!next||next.isNull)throw Error('Le noyau a retourné un volume vide.');
   if(shape&&shape!==next)shape.delete();shape=next;
