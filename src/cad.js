@@ -33,8 +33,12 @@ function tool(op){
   axisDirection=alongU?plane.x:y;
   axisOrigin=plus(plane.origin,alongU?y:plane.x,offset);
  }
- const p=new Plane(origin,plane.x,plane.n);
- try{const sk=profile.type==='circle'?sketchCircle(profile.w/2,{plane:p}):sketchRectangle(profile.w,profile.d,{plane:p});if(op.kind==='extrude')return sk.extrude(mode==='cut'?-depth:depth);
+ const direction=op.direction??'default';
+ if(op.kind==='extrude'&&!['default','reverse','symmetric'].includes(direction))throw Error('Sens d’extrusion invalide.');
+ const symmetric=op.kind==='extrude'&&direction==='symmetric';
+ const start=symmetric?plus(origin,plane.n,-depth/2):origin;
+ const p=new Plane(start,plane.x,plane.n);
+ try{const sk=profile.type==='circle'?sketchCircle(profile.w/2,{plane:p}):sketchRectangle(profile.w,profile.d,{plane:p});if(op.kind==='extrude')return sk.extrude(symmetric?depth:depth*(mode==='cut'?-1:1)*(direction==='reverse'?-1:1));
   try{return sk.revolve(axisDirection,{origin:axisOrigin,angle:op.angle})}
   catch{sk.delete();throw Error('Révolution impossible. Vérifie l’axe et le profil.')}}finally{p.delete()}
 }

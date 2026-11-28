@@ -52,3 +52,19 @@ test('create and edit a revolution from a sketch',async({page})=>{
  await expect(page.locator('#timeline button')).toHaveText('1 · Révolution 180°');
  await expect(page.locator('#bodyTree')).toHaveText('Modèle actif');
 });
+
+test('extrusion direction is retained when editing',async({page})=>{
+ await start(page);
+ await page.locator('#timeline button').click();
+ await page.locator('#finishSketch').click();
+ await page.locator('#direction').selectOption('symmetric');
+ await expect(page.locator('#depth-label')).toHaveText('Distance totale');
+ await page.locator('#apply').click();
+ await expect(page.locator('#panel')).not.toContainText('Distance totale');
+ await page.locator('#timeline button').click();
+ await page.locator('#finishSketch').click();
+ await expect(page.locator('#direction')).toHaveValue('symmetric');
+ await page.locator('#direction').selectOption('reverse');
+ await page.locator('#apply').click();
+ await expect(page.locator('#direction')).toHaveCount(0);
+});

@@ -231,10 +231,17 @@ function sketchOperationPanel(title,fields,existing,readOperation){
 
 function extrudePanel(existing=null){
  if(!draft)return;
- sketchOperationPanel('Extrusion','<label>Distance (mm)<input id="depth" type="number" min=".1" step=".1"></label>',existing,
-  ()=>({kind:'extrude',depth:$('depth').valueAsNumber}));
+ sketchOperationPanel('Extrusion','<label>Sens<select id="direction"><option value="default">Habituel</option><option value="reverse">Inversé</option><option value="symmetric">Symétrique</option></select></label><label><span id="depth-label">Distance</span> (mm)<input id="depth" type="number" min=".1" step=".1"></label>',existing,
+  ()=>({kind:'extrude',depth:$('depth').valueAsNumber,direction:$('direction').value}));
  $('depth').value=existing?.depth??20;
- message('Définir la distance et le type d’extrusion.');
+ $('direction').value=existing?.direction??'default';
+ const describeDirection=()=>{
+  const symmetric=$('direction').value==='symmetric';
+  $('depth-label').textContent=symmetric?'Distance totale':'Distance';
+  message(symmetric?'La moitié de la distance est appliquée de chaque côté de l’esquisse.':'Définir la distance, le sens et le type d’extrusion.');
+ };
+ $('direction').onchange=describeDirection;
+ describeDirection();
 }
 
 function openRevolvePanel(){
