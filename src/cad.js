@@ -1,6 +1,7 @@
 import initOC from 'replicad-opencascadejs';
 import wasmUrl from 'replicad-opencascadejs/wasm?url';
-import {setOC, Plane, sketchRectangle, sketchCircle} from 'replicad';
+import {setOC, Plane, sketchRectangle, sketchCircle, draw} from 'replicad';
+import {polygonPoints,profileTypes} from './profiles.js';
 export async function initialize(){setOC(await initOC({locateFile:()=>wasmUrl}));}
 export const planes={XY:{origin:[0,0,0],x:[1,0,0],n:[0,0,1]},XZ:{origin:[0,0,0],x:[1,0,0],n:[0,-1,0]},YZ:{origin:[0,0,0],x:[0,1,0],n:[1,0,0]}};
 const round=x=>Math.round(x*1e5)/1e5;
@@ -15,11 +16,20 @@ export function facePlane(face){
 export function edgeSignature(e){const a=arr(e.startPoint).map(round),b=arr(e.endPoint).map(round),m=arr(e.pointAt(.5)).map(round);return JSON.stringify([e.geomType,[a,b].sort((a,b)=>String(a).localeCompare(String(b))),m,round(e.length)])}
 export function edgeDescriptors(shape){const edges=shape.edges;try{return edges.map(e=>({id:e.hashCode,key:edgeSignature(e)}))}finally{edges.forEach(e=>e.delete())}}
 export function faceDescriptors(shape){const faces=shape.faces;try{return faces.map(f=>({id:f.hashCode,plane:f.geomType==='PLANE'?facePlane(f):null}))}finally{faces.forEach(f=>f.delete())}}
+function makeProfileSketch(profile,plane){
+ if(profile.type==='circle')return sketchCircle(profile.w/2,{plane});
+ if(profile.type==='rectangle')return sketchRectangle(profile.w,profile.d,{plane});
+ const [first,...rest]=polygonPoints(profile);
+ const pen=draw(first);
+ for(const point of rest)pen.lineTo(point);
+ return pen.close().sketchOnPlane(plane);
+}
+
 function tool(op){
  const {plane,profile,depth,mode}=op;
  if(!plane||![...plane.origin,...plane.x,...plane.n].every(Number.isFinite))throw Error('Plan invalide.');
  if(op.kind==='extrude'&&(!Number.isFinite(depth)||depth<=0))throw Error('Profondeur invalide.');
- if(!profile||![profile.u,profile.v,profile.w,profile.d].every(Number.isFinite)||profile.w<=0||profile.d<=0||!['rectangle','circle'].includes(profile.type))throw Error('Cotes d’esquisse invalides.');
+ if(!profile||![profile.u,profile.v,profile.w,profile.d].every(Number.isFinite)||profile.w<=0||profile.d<=0||!profileTypes.includes(profile.type))throw Error('Cotes d’esquisse invalides.');
  const y=cross(plane.n,plane.x),origin=plus(plus(plane.origin,plane.x,profile.u),y,profile.v);
  let axisDirection,axisOrigin;
  if(op.kind==='revolve'){
@@ -28,7 +38,7 @@ function tool(op){
   if(!Number.isFinite(angle)||angle<=0||angle>360)throw Error('Choisis un angle supérieur à 0° et inférieur ou égal à 360°.');
   const alongU=axis==='u';
   const center=alongU?profile.v:profile.u;
-  const span=alongU&&profile.type==='rectangle'?profile.d:profile.w;
+  const span=alongU&&profile.type!=='circle'?profile.d:profile.w;
   if(Math.abs(center-offset)<span/2-1e-7)throw Error('L’axe traverse le profil. Déplace l’axe ou l’esquisse pour le placer au bord ou à l’extérieur.');
   axisDirection=alongU?plane.x:y;
   axisOrigin=plus(plane.origin,alongU?y:plane.x,offset);
@@ -38,7 +48,7 @@ function tool(op){
  const symmetric=op.kind==='extrude'&&direction==='symmetric';
  const start=symmetric?plus(origin,plane.n,-depth/2):origin;
  const p=new Plane(start,plane.x,plane.n);
- try{const sk=profile.type==='circle'?sketchCircle(profile.w/2,{plane:p}):sketchRectangle(profile.w,profile.d,{plane:p});if(op.kind==='extrude')return sk.extrude(symmetric?depth:depth*(mode==='cut'?-1:1)*(direction==='reverse'?-1:1));
+ try{const sk=makeProfileSketch(profile,p);if(op.kind==='extrude')return sk.extrude(symmetric?depth:depth*(mode==='cut'?-1:1)*(direction==='reverse'?-1:1));
   try{return sk.revolve(axisDirection,{origin:axisOrigin,angle:op.angle})}
   catch{sk.delete();throw Error('Révolution impossible. Vérifie l’axe et le profil.')}}finally{p.delete()}
 }

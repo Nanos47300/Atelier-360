@@ -68,3 +68,19 @@ test('extrusion direction is retained when editing',async({page})=>{
  await page.locator('#apply').click();
  await expect(page.locator('#direction')).toHaveCount(0);
 });
+
+test('extrude triangle, diamond and hexagon profiles',async({page})=>{
+ await page.goto('/');
+ await expect(page.locator('#status')).toHaveText('OpenCascade prêt',{timeout:90000});
+ for(const [shape,edges] of [['triangle',9],['diamond',12],['hexagon',18]]){
+  await page.locator('#sketch').click();
+  await page.locator('#xy').click();
+  await page.locator('#shape').selectOption(shape);
+  await page.locator('#finishSketch').click();
+  await page.locator('#apply').click();
+  await expect(page.locator('#timeline button')).toHaveCount(1);
+  await page.locator('#fillet').click();
+  await expect(page.locator('#edges button')).toHaveCount(edges);
+  await page.locator('#undo').click();
+ }
+});

@@ -1,5 +1,6 @@
 import './style.css';
 import './install.js';
+import {polygonPoints,profileContains} from './profiles.js';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {initialize,planes,rebuild,edgeDescriptors,faceDescriptors} from './cad.js';
@@ -58,7 +59,7 @@ function paintEdges(){for(const l of edgeGroup.children)l.material.color.set(sel
 function choosePlane(){if(!ready)return;cancel();state='plane';panel.innerHTML='<h3>Créer une esquisse</h3><p>Sélectionne un plan d’origine ou clique sur une face plane du modèle.</p><div class="row"><button id="xy">XY</button><button id="xz">XZ</button><button id="yz">YZ</button></div><button id="cancel">Annuler</button>';for(const name of Object.keys(planes))$(name.toLowerCase()).onclick=()=>beginSketch(planes[name]);$('cancel').onclick=cancel;message('Sélectionner un plan ou une face plane.')}
 function beginSketch(plane,profile={type:'rectangle',u:0,v:0,w:60,d:40},reference=null){
  state='sketch';draft={plane:copy(plane),profile:copy(profile),reference};$('overlay').hidden=false;controls.enabled=false;
- panel.innerHTML='<h3>Esquisse</h3><label>Forme<select id="shape"><option value="rectangle">Rectangle</option><option value="circle">Cercle</option></select></label><label>Centre U (mm)<input id="u" type="number" step=".1"></label><label>Centre V (mm)<input id="v" type="number" step=".1"></label><label><span id="wl">Largeur</span> (mm)<input id="w" type="number" min=".1" step=".1"></label><label id="dl">Longueur (mm)<input id="d" type="number" min=".1" step=".1"></label><button id="sketch3d" type="button">Placer en 3D</button> <button id="finishSketch">Terminer l’esquisse</button> <button id="revolve">Révolution</button> <button id="cancel">Annuler</button>';
+ panel.innerHTML='<h3>Esquisse</h3><label>Forme<select id="shape"><option value="rectangle">Rectangle</option><option value="circle">Cercle</option><option value="triangle">Triangle</option><option value="diamond">Losange</option><option value="hexagon">Hexagone</option></select></label><label>Centre U (mm)<input id="u" type="number" step=".1"></label><label>Centre V (mm)<input id="v" type="number" step=".1"></label><label><span id="wl">Largeur</span> (mm)<input id="w" type="number" min=".1" step=".1"></label><label id="dl">Longueur (mm)<input id="d" type="number" min=".1" step=".1"></label><button id="sketch3d" type="button">Placer en 3D</button> <button id="finishSketch">Terminer l’esquisse</button> <button id="revolve">Révolution</button> <button id="cancel">Annuler</button>';
  $('shape').value=profile.type;for(const k of ['u','v','w','d'])$(k).value=profile[k];
  function update(){draft.profile={type:$('shape').value,u:Number($('u').value),v:Number($('v').value),w:Number($('w').value),d:Number($('d').value)};$('wl').textContent=draft.profile.type==='circle'?'Diamètre':'Largeur';$('dl').hidden=draft.profile.type==='circle';drawSketch()}
  for(const k of ['shape','u','v','w','d'])$(k).oninput=update;$('sketch3d').onclick=()=>{sketch3d=!sketch3d;updateSketchView()};
@@ -94,7 +95,7 @@ function drawSketchPreview(){
     const angle=i*2*Math.PI/64;
     return [Math.cos(angle)*p.w/2,Math.sin(angle)*p.w/2];
    })
-  :[[-p.w/2,-p.d/2],[p.w/2,-p.d/2],[p.w/2,p.d/2],[-p.w/2,p.d/2]];
+  :polygonPoints(p);
  const points=outline.map(([u,v])=>origin.clone().addScaledVector(x,p.u+u).addScaledVector(y,p.v+v));
  sketchPreview.geometry.dispose();
  sketchPreview.geometry=new THREE.BufferGeometry().setFromPoints(points);
@@ -120,7 +121,7 @@ sketchSurface.addEventListener('pointerdown',event=>{
  if(!point)return;
  const p=draft.profile;
  const du=point[0]-p.u,dv=point[1]-p.v;
- const inside=p.type==='circle'?Math.hypot(du,dv)<=p.w/2:Math.abs(du)<=p.w/2&&Math.abs(dv)<=p.d/2;
+ const inside=profileContains(p,du,dv);
  if(!inside)return;
  event.stopImmediatePropagation();
  sketchDrag={id:event.pointerId,du,dv};
@@ -209,7 +210,13 @@ function drawSketch(){
   else{ctx.moveTo(cx+offset*s,0);ctx.lineTo(cx+offset*s,H)}
   ctx.stroke();ctx.setLineDash([]);
  }
- const x=cx+p.u*s,y=cy-p.v*s;ctx.beginPath();if(p.w>0&&p.d>0&&[x,y,p.w,p.d].every(Number.isFinite)){if(p.type==='circle')ctx.arc(x,y,p.w*s/2,0,2*Math.PI);else ctx.rect(x-p.w*s/2,y-p.d*s/2,p.w*s,p.d*s);ctx.fillStyle='#5e99cd55';ctx.fill();ctx.strokeStyle='#276eac';ctx.lineWidth=2;ctx.stroke()}ctx.fillStyle='#38495b';ctx.font='14px system-ui';ctx.fillText('Esquisse · grille '+gridSpacing+' mm',12,H-15)
+ const x=cx+p.u*s,y=cy-p.v*s;ctx.beginPath();if(p.w>0&&p.d>0&&[x,y,p.w,p.d].every(Number.isFinite)){if(p.type==='circle')ctx.arc(x,y,p.w*s/2,0,2*Math.PI);else {
+  polygonPoints(p).forEach(([u,v],index)=>{
+   if(index===0)ctx.moveTo(x+u*s,y-v*s);
+   else ctx.lineTo(x+u*s,y-v*s);
+  });
+  ctx.closePath();
+ }ctx.fillStyle='#5e99cd55';ctx.fill();ctx.strokeStyle='#276eac';ctx.lineWidth=2;ctx.stroke()}ctx.fillStyle='#38495b';ctx.font='14px system-ui';ctx.fillText('Esquisse · grille '+gridSpacing+' mm',12,H-15)
 }
 canvas.addEventListener('pointerup',e=>{if(state!=='sketch'||!sketchMap)return;let r=canvas.getBoundingClientRect(),{s,cx,cy}=sketchMap;$('u').value=fmt((e.clientX-r.left-cx)/s);$('v').value=fmt((cy-e.clientY+r.top)/s);$('u').oninput()});
 function sketchOperationPanel(title,fields,existing,readOperation){
