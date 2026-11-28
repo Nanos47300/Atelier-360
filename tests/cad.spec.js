@@ -84,3 +84,25 @@ test('extrude triangle, diamond and hexagon profiles',async({page})=>{
   await page.locator('#undo').click();
  }
 });
+
+test('edit size and position from the 2D drawing dimensions',async({page})=>{
+ await page.goto('/');
+ await expect(page.locator('#status')).toHaveText('OpenCascade prêt',{timeout:90000});
+ await page.locator('#sketch').click();
+ await page.locator('#xy').click();
+ await expect(page.locator('#dimension-w')).toHaveText('60 mm');
+ page.once('dialog',dialog=>dialog.accept('42,5'));
+ await page.locator('#dimension-w').click();
+ await expect(page.locator('#w')).toHaveValue('42.5');
+ page.once('dialog',dialog=>dialog.accept('-12'));
+ await page.locator('#dimension-u').click();
+ await expect(page.locator('#u')).toHaveValue('-12');
+ await expect(page.locator('#dimension-u')).toHaveText('U -12 mm');
+ await page.locator('#shape').selectOption('circle');
+ await expect(page.locator('#dimension-d')).toBeHidden();
+ await expect(page.locator('#dimension-w')).toHaveText('⌀ 42,5 mm');
+ await page.locator('#finishSketch').click();
+ await expect(page.locator('#dimension-w')).toBeHidden();
+ await page.locator('#apply').click();
+ await expect(page.locator('#bodyTree')).toHaveText('Modèle actif');
+});

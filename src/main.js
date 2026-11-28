@@ -81,7 +81,7 @@ function updateSketchView(){
  $('overlay').hidden=sketch3d;
  controls.enabled=sketch3d;
  $('sketch3d').textContent=sketch3d?'Revenir à la grille 2D':'Placer en 3D';
- message(sketch3d?'Glisse le tracé pour le déplacer ou glisse à côté pour tourner la pièce.':'Clique pour positionner le centre, puis règle les cotes.');
+ message(sketch3d?'Glisse le tracé pour le déplacer ou glisse à côté pour tourner la pièce.':'Clique sur une cote pour la modifier ou sur la grille pour déplacer la forme.');
  drawSketch();
 }
 
@@ -193,7 +193,79 @@ function drawSketchFace(reference,s,cx,cy){
  ctx.lineWidth=1;
 }
 
+const dimensionNames={u:'Centre U',v:'Centre V',w:'Largeur',d:'Longueur'};
+const dimensionButtons={};
+for(const [key,name] of Object.entries(dimensionNames)){
+ const button=document.createElement('button');
+ button.type='button';
+ button.className='sketch-dimension';
+ button.id='dimension-'+key;
+ button.hidden=true;
+ button.onclick=()=>{
+  const input=$(key);
+  if(state!=='sketch'||!input)return;
+  const title=key==='w'&&draft.profile.type==='circle'?'Diamètre':name;
+  const entry=prompt(title+' (mm)',input.value);
+  if(entry===null)return;
+  const value=Number(entry.trim().replace(',','.'));
+  if(!entry.trim()||!Number.isFinite(value)||(['w','d'].includes(key)&&value<=0)){
+   message('Entre une cote valide en millimètres. Les dimensions doivent être positives.');
+   return;
+  }
+  input.value=value;
+  input.oninput();
+  message('Clique sur une cote pour la modifier ou sur la grille pour déplacer la forme.');
+ };
+ $('overlay').append(button);
+ dimensionButtons[key]=button;
+}
+
+function drawDimension(key,a,b,line,vertical,text,width,height){
+ const button=dimensionButtons[key];
+ button.hidden=false;
+ button.textContent=text;
+ button.setAttribute('aria-label',text+' · Modifier');
+ ctx.strokeStyle=key==='u'||key==='v'?'#78408a':'#244c71';
+ ctx.lineWidth=1;
+ ctx.beginPath();
+ const edge=(value,cross)=>vertical?ctx.lineTo(cross,value):ctx.lineTo(value,cross);
+ const move=(value,cross)=>vertical?ctx.moveTo(cross,value):ctx.moveTo(value,cross);
+ for(const [value,anchor] of [a,b]){
+  move(value,anchor);
+  edge(value,line);
+ }
+ move(a[0],line);
+ edge(b[0],line);
+ const direction=Math.sign(b[0]-a[0]);
+ if(Math.abs(b[0]-a[0])>=10){
+  for(const [value,sign] of [[a[0],direction],[b[0],-direction]]){
+   move(value+sign*5,line-3);
+   edge(value,line);
+   edge(value+sign*5,line+3);
+  }
+ }
+ ctx.stroke();
+ const midpoint=(a[0]+b[0])/2;
+ const x=vertical?line:midpoint;
+ const y=vertical?midpoint:line;
+ const half=button.offsetWidth/2;
+ button.style.left=Math.max(half+3,Math.min(width-half-3,x))+'px';
+ button.style.top=Math.max(14,Math.min(height-16,y))+'px';
+}
+
+function drawSketchDimensions(profile,x,y,cx,cy,s,width,height){
+ const circle=profile.type==='circle';
+ const halfW=profile.w*s/2,halfH=(circle?profile.w:profile.d)*s/2;
+ const value=number=>new Intl.NumberFormat('fr-FR',{maximumFractionDigits:4}).format(number)+' mm';
+ const dimension=(key,a,b,line,vertical,text)=>drawDimension(key,a,b,line,vertical,text,width,height);
+ dimension('u',[cx,cy],[x,y],y-halfH-23,false,'U '+value(profile.u));
+ dimension('v',[cy,cx],[y,x],x-halfW-28,true,'V '+value(profile.v));
+ dimension('w',[x-halfW,y+halfH],[x+halfW,y+halfH],y+halfH+23,false,(circle?'⌀ ':'')+value(profile.w));
+ if(!circle)dimension('d',[y-halfH,x+halfW],[y+halfH,x+halfW],x+halfW+28,true,value(profile.d));
+}
+
 function drawSketch(){
+ for(const button of Object.values(dimensionButtons))button.hidden=true;
  if(!draft)return;
  if(sketch3d){drawSketchPreview();return}
  sketchPreview.visible=false;
@@ -216,7 +288,9 @@ function drawSketch(){
    else ctx.lineTo(x+u*s,y-v*s);
   });
   ctx.closePath();
- }ctx.fillStyle='#5e99cd55';ctx.fill();ctx.strokeStyle='#276eac';ctx.lineWidth=2;ctx.stroke()}ctx.fillStyle='#38495b';ctx.font='14px system-ui';ctx.fillText('Esquisse · grille '+gridSpacing+' mm',12,H-15)
+ }ctx.fillStyle='#5e99cd55';ctx.fill();ctx.strokeStyle='#276eac';ctx.lineWidth=2;ctx.stroke();
+  if(state==='sketch')drawSketchDimensions(p,x,y,cx,cy,s,W,H);
+ }ctx.fillStyle='#38495b';ctx.font='14px system-ui';ctx.fillText('Esquisse · grille '+gridSpacing+' mm',12,H-15)
 }
 canvas.addEventListener('pointerup',e=>{if(state!=='sketch'||!sketchMap)return;let r=canvas.getBoundingClientRect(),{s,cx,cy}=sketchMap;$('u').value=fmt((e.clientX-r.left-cx)/s);$('v').value=fmt((cy-e.clientY+r.top)/s);$('u').oninput()});
 function sketchOperationPanel(title,fields,existing,readOperation){
@@ -233,6 +307,7 @@ function sketchOperationPanel(title,fields,existing,readOperation){
  };
  $('back').onclick=()=>beginSketch(draft.plane,draft.profile,draft.reference);
  $('cancel').onclick=cancel;
+ drawSketch();
  sync();
 }
 
