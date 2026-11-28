@@ -14,6 +14,11 @@ const axes=new THREE.AxesHelper(80);scene.add(axes);
 const bodyGroup=new THREE.Group(),edgeGroup=new THREE.Group();scene.add(bodyGroup,edgeGroup);
 let ops=[],solid=null,mesh=null,edgeInfo=[],faceInfo=[],selected=new Set(),state='loading',draft=null,editIndex=-1,ready=false,down=null,sketchMap=null;
 const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
+const sketchPreview=new THREE.LineLoop(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x1268bd,depthTest:false,transparent:true}));
+sketchPreview.visible=false;
+sketchPreview.renderOrder=10;
+scene.add(sketchPreview);
+let sketch3d=false,sketchDrag=null;
 function message(s=''){notice.textContent=s}
 function fmt(v){return +Number(v).toFixed(2)}
 function fail(e){message('Erreur : '+(e?.message||String(e)));status.textContent='Opération refusée'}
@@ -45,18 +50,89 @@ function fitView(dir=null){
  controls.target.copy(c);camera.position.copy(c).add(v.normalize().multiplyScalar(Math.max(10,size*1.65)));camera.lookAt(c);controls.update()
 }
 const views={iso:[1,-1,1],top:[0,0,1],bottom:[0,0,-1],front:[0,-1,0],back:[0,1,0],left:[-1,0,0],right:[1,0,0]};
-document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{if(state==='sketch'||state==='extrude')return;fitView(views[b.dataset.view])});
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{if((state==='sketch'||state==='extrude')&&!sketch3d)return;fitView(views[b.dataset.view])});
 $('fit').onclick=()=>fitView();$('grid').onclick=()=>{grid.visible=!grid.visible;axes.visible=grid.visible};
-function cancel(){state=ready?'idle':'loading';draft=null;editIndex=-1;selected.clear();$('overlay').hidden=true;controls.enabled=true;panel.innerHTML='<p>Choisis un outil dans la barre supérieure.</p>';paintEdges();sync()}
+function cancel(){sketch3d=false;sketchDrag=null;sketchPreview.visible=false;state=ready?'idle':'loading';draft=null;editIndex=-1;selected.clear();$('overlay').hidden=true;controls.enabled=true;panel.innerHTML='<p>Choisis un outil dans la barre supérieure.</p>';paintEdges();sync()}
 function paintEdges(){for(const l of edgeGroup.children)l.material.color.set(selected.has(l.userData.id)?0xe57d14:0x293d54)}
 function choosePlane(){if(!ready)return;cancel();state='plane';panel.innerHTML='<h3>Créer une esquisse</h3><p>Sélectionne un plan d’origine ou clique sur une face plane du modèle.</p><div class="row"><button id="xy">XY</button><button id="xz">XZ</button><button id="yz">YZ</button></div><button id="cancel">Annuler</button>';for(const name of Object.keys(planes))$(name.toLowerCase()).onclick=()=>beginSketch(planes[name]);$('cancel').onclick=cancel;message('Sélectionner un plan ou une face plane.')}
 function beginSketch(plane,profile={type:'rectangle',u:0,v:0,w:60,d:40},reference=null){
  state='sketch';draft={plane:copy(plane),profile:copy(profile),reference};$('overlay').hidden=false;controls.enabled=false;
- panel.innerHTML='<h3>Esquisse</h3><label>Forme<select id="shape"><option value="rectangle">Rectangle</option><option value="circle">Cercle</option></select></label><label>Centre U (mm)<input id="u" type="number" step=".1"></label><label>Centre V (mm)<input id="v" type="number" step=".1"></label><label><span id="wl">Largeur</span> (mm)<input id="w" type="number" min=".1" step=".1"></label><label id="dl">Longueur (mm)<input id="d" type="number" min=".1" step=".1"></label><button id="finishSketch">Terminer l’esquisse</button> <button id="cancel">Annuler</button>';
+ panel.innerHTML='<h3>Esquisse</h3><label>Forme<select id="shape"><option value="rectangle">Rectangle</option><option value="circle">Cercle</option></select></label><label>Centre U (mm)<input id="u" type="number" step=".1"></label><label>Centre V (mm)<input id="v" type="number" step=".1"></label><label><span id="wl">Largeur</span> (mm)<input id="w" type="number" min=".1" step=".1"></label><label id="dl">Longueur (mm)<input id="d" type="number" min=".1" step=".1"></label><button id="sketch3d" type="button">Placer en 3D</button> <button id="finishSketch">Terminer l’esquisse</button> <button id="cancel">Annuler</button>';
  $('shape').value=profile.type;for(const k of ['u','v','w','d'])$(k).value=profile[k];
  function update(){draft.profile={type:$('shape').value,u:Number($('u').value),v:Number($('v').value),w:Number($('w').value),d:Number($('d').value)};$('wl').textContent=draft.profile.type==='circle'?'Diamètre':'Largeur';$('dl').hidden=draft.profile.type==='circle';drawSketch()}
- for(const k of ['shape','u','v','w','d'])$(k).oninput=update;update();$('finishSketch').onclick=()=>extrudePanel();$('cancel').onclick=cancel;message('Clique pour positionner le centre, puis règle les cotes.');sync()
+ for(const k of ['shape','u','v','w','d'])$(k).oninput=update;$('sketch3d').onclick=()=>{sketch3d=!sketch3d;updateSketchView()};
+ updateSketchView();update();$('finishSketch').onclick=()=>extrudePanel();$('cancel').onclick=cancel;sync()
 }
+function sketchBasis(){
+ const x=new THREE.Vector3(...draft.plane.x);
+ const normal=new THREE.Vector3(...draft.plane.n);
+ return {x,y:normal.clone().cross(x),normal,origin:new THREE.Vector3(...draft.plane.origin)};
+}
+
+function updateSketchView(){
+ $('overlay').hidden=sketch3d;
+ controls.enabled=sketch3d;
+ $('sketch3d').textContent=sketch3d?'Revenir à la grille 2D':'Placer en 3D';
+ message(sketch3d?'Glisse le tracé pour le déplacer ou glisse à côté pour tourner la pièce.':'Clique pour positionner le centre, puis règle les cotes.');
+ drawSketch();
+}
+
+function drawSketchPreview(){
+ const {profile:p}=draft;
+ sketchPreview.visible=[p.u,p.v,p.w,p.d].every(Number.isFinite)&&p.w>0&&p.d>0;
+ if(!sketchPreview.visible)return;
+ const {x,y,origin}=sketchBasis();
+ const outline=p.type==='circle'
+  ?Array.from({length:64},(_,i)=>{
+    const angle=i*2*Math.PI/64;
+    return [Math.cos(angle)*p.w/2,Math.sin(angle)*p.w/2];
+   })
+  :[[-p.w/2,-p.d/2],[p.w/2,-p.d/2],[p.w/2,p.d/2],[-p.w/2,p.d/2]];
+ const points=outline.map(([u,v])=>origin.clone().addScaledVector(x,p.u+u).addScaledVector(y,p.v+v));
+ sketchPreview.geometry.dispose();
+ sketchPreview.geometry=new THREE.BufferGeometry().setFromPoints(points);
+}
+
+function sketchPointAt(event){
+ const rect=renderer.domElement.getBoundingClientRect();
+ pointer.set((event.clientX-rect.left)/rect.width*2-1,1-(event.clientY-rect.top)/rect.height*2);
+ ray.setFromCamera(pointer,camera);
+ const {x,y,normal,origin}=sketchBasis();
+ const plane=new THREE.Plane().setFromNormalAndCoplanarPoint(normal,origin);
+ const hit=ray.ray.intersectPlane(plane,new THREE.Vector3());
+ if(!hit)return null;
+ hit.sub(origin);
+ return [hit.dot(x),hit.dot(y)];
+}
+
+const sketchSurface=renderer.domElement;
+// Claim only drags that start inside the profile so OrbitControls gets the rest.
+sketchSurface.addEventListener('pointerdown',event=>{
+ if(!sketch3d||state!=='sketch'||event.button!==0||sketchDrag)return;
+ const point=sketchPointAt(event);
+ if(!point)return;
+ const p=draft.profile;
+ const du=point[0]-p.u,dv=point[1]-p.v;
+ const inside=p.type==='circle'?Math.hypot(du,dv)<=p.w/2:Math.abs(du)<=p.w/2&&Math.abs(dv)<=p.d/2;
+ if(!inside)return;
+ event.stopImmediatePropagation();
+ sketchDrag={id:event.pointerId,du,dv};
+ sketchSurface.setPointerCapture(event.pointerId);
+},true);
+sketchSurface.addEventListener('pointermove',event=>{
+ if(sketchDrag?.id!==event.pointerId)return;
+ const point=sketchPointAt(event);
+ if(!point)return;
+ $('u').value=fmt(point[0]-sketchDrag.du);
+ $('v').value=fmt(point[1]-sketchDrag.dv);
+ $('u').oninput();
+});
+for(const eventName of ['pointerup','pointercancel','lostpointercapture']){
+ sketchSurface.addEventListener(eventName,event=>{
+  if(sketchDrag?.id===event.pointerId)sketchDrag=null;
+ });
+}
+
 function projectSketchFace(group,plane){
  const {position}=mesh.geometry.attributes;
  const indices=mesh.geometry.index;
@@ -110,7 +186,10 @@ function drawSketchFace(reference,s,cx,cy){
 }
 
 function drawSketch(){
- if(!draft)return;const r=canvas.getBoundingClientRect(),W=r.width,H=r.height;if(W<1||H<1)return;const dpr=Math.min(2,devicePixelRatio);canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+ if(!draft)return;
+ if(sketch3d){drawSketchPreview();return}
+ sketchPreview.visible=false;
+ const r=canvas.getBoundingClientRect(),W=r.width,H=r.height;if(W<1||H<1)return;const dpr=Math.min(2,devicePixelRatio);canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
  const p=draft.profile,s=Math.min(W,H)*.65/Math.max(100,Math.abs(p.u)*2+p.w,Math.abs(p.v)*2+p.d,2*(draft.reference?.extent??0)),cx=W/2,cy=H/2;sketchMap={s,cx,cy};ctx.fillStyle='#e8edf2';ctx.fillRect(0,0,W,H);
  if(draft.reference)drawSketchFace(draft.reference,s,cx,cy);
  const gridSpacing=10*Math.max(1,Math.ceil(6/(10*s)));
