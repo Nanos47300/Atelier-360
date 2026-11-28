@@ -14,3 +14,21 @@ test('select a real planar face and cut a circle',async({page})=>{
  await expect(page.locator('#shape')).toBeVisible();await page.locator('#shape').selectOption('circle');await page.locator('#w').fill('12');await page.locator('#finishSketch').click();await page.locator('#mode').selectOption('cut');await page.locator('#depth').fill('25');await page.locator('#apply').click();await expect(page.locator('#timeline button')).toHaveCount(2);
  const stl=page.waitForEvent('download');await page.locator('#stl').click();expect((await stl).suggestedFilename()).toBe('piece.stl');
 });
+
+test('installed app files include the CAD engine for offline use',async({page,context})=>{
+ await page.goto('/');
+ await expect(page.locator('#status')).toHaveText('OpenCascade prêt',{timeout:90000});
+ await expect.poll(()=>page.evaluate(()=>Boolean(navigator.serviceWorker.controller)),{timeout:30000}).toBe(true);
+ await context.setOffline(true);
+ try {
+  await page.reload();
+  await expect(page.locator('#status')).toHaveText('OpenCascade prêt',{timeout:90000});
+  await page.locator('#sketch').click();
+  await page.locator('#xy').click();
+  await page.locator('#finishSketch').click();
+  await page.locator('#apply').click();
+  await expect(page.locator('#bodyTree')).toHaveText('Modèle actif');
+ } finally {
+  await context.setOffline(false);
+ }
+});

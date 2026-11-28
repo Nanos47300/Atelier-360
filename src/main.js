@@ -1,4 +1,5 @@
 import './style.css';
+import './install.js';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {initialize,planes,rebuild,edgeDescriptors,faceDescriptors} from './cad.js';
