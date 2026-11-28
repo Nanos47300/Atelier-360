@@ -16,11 +16,27 @@ export function edgeSignature(e){const a=arr(e.startPoint).map(round),b=arr(e.en
 export function edgeDescriptors(shape){const edges=shape.edges;try{return edges.map(e=>({id:e.hashCode,key:edgeSignature(e)}))}finally{edges.forEach(e=>e.delete())}}
 export function faceDescriptors(shape){const faces=shape.faces;try{return faces.map(f=>({id:f.hashCode,plane:f.geomType==='PLANE'?facePlane(f):null}))}finally{faces.forEach(f=>f.delete())}}
 function tool(op){
- const {plane,profile,depth,mode}=op;if(!plane||![...plane.origin,...plane.x,...plane.n].every(Number.isFinite)||!Number.isFinite(depth)||depth<=0)throw Error('Plan ou profondeur invalide.');
+ const {plane,profile,depth,mode}=op;
+ if(!plane||![...plane.origin,...plane.x,...plane.n].every(Number.isFinite))throw Error('Plan invalide.');
+ if(op.kind==='extrude'&&(!Number.isFinite(depth)||depth<=0))throw Error('Profondeur invalide.');
  if(!profile||![profile.u,profile.v,profile.w,profile.d].every(Number.isFinite)||profile.w<=0||profile.d<=0||!['rectangle','circle'].includes(profile.type))throw Error('Cotes d’esquisse invalides.');
  const y=cross(plane.n,plane.x),origin=plus(plus(plane.origin,plane.x,profile.u),y,profile.v);
+ let axisDirection,axisOrigin;
+ if(op.kind==='revolve'){
+  const {axis,offset,angle}=op;
+  if(!['u','v'].includes(axis)||!Number.isFinite(offset))throw Error('Axe de révolution invalide.');
+  if(!Number.isFinite(angle)||angle<=0||angle>360)throw Error('Choisis un angle supérieur à 0° et inférieur ou égal à 360°.');
+  const alongU=axis==='u';
+  const center=alongU?profile.v:profile.u;
+  const span=alongU&&profile.type==='rectangle'?profile.d:profile.w;
+  if(Math.abs(center-offset)<span/2-1e-7)throw Error('L’axe traverse le profil. Déplace l’axe ou l’esquisse pour le placer au bord ou à l’extérieur.');
+  axisDirection=alongU?plane.x:y;
+  axisOrigin=plus(plane.origin,alongU?y:plane.x,offset);
+ }
  const p=new Plane(origin,plane.x,plane.n);
- try{const sk=profile.type==='circle'?sketchCircle(profile.w/2,{plane:p}):sketchRectangle(profile.w,profile.d,{plane:p});return sk.extrude(mode==='cut'?-depth:depth)}finally{p.delete()}
+ try{const sk=profile.type==='circle'?sketchCircle(profile.w/2,{plane:p}):sketchRectangle(profile.w,profile.d,{plane:p});if(op.kind==='extrude')return sk.extrude(mode==='cut'?-depth:depth);
+  try{return sk.revolve(axisDirection,{origin:axisOrigin,angle:op.angle})}
+  catch{sk.delete();throw Error('Révolution impossible. Vérifie l’axe et le profil.')}}finally{p.delete()}
 }
 function unfinishedEdge(key, originalEdges) {
  const exact=originalEdges.filter(edge=>edge.key===key);
@@ -71,7 +87,7 @@ export function rebuild(ops){
  try{
  for(const [index,op] of ops.entries()){
   let next;
-  if(op.kind==='extrude'){
+  if(op.kind==='extrude'||op.kind==='revolve'){
    if(!['add','cut'].includes(op.mode)||(!shape&&op.mode==='cut'))throw Error('Créer un corps avant de découper.');
    const t=tool(op);
    if(!shape)next=t;else{try{next=op.mode==='cut'?shape.cut(t):shape.fuse(t)}finally{t.delete()}}

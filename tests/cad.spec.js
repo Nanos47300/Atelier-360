@@ -32,3 +32,23 @@ test('installed app files include the CAD engine for offline use',async({page,co
   await context.setOffline(false);
  }
 });
+
+test('create and edit a revolution from a sketch',async({page})=>{
+ await page.goto('/');
+ await expect(page.locator('#status')).toHaveText('OpenCascade prêt',{timeout:90000});
+ await page.locator('#sketch').click();
+ await page.locator('#xz').click();
+ await page.locator('#revolve').click();
+ await page.locator('#apply').click();
+ await expect(page.locator('#notice')).toContainText('L’axe traverse le profil');
+ await page.locator('#axis-offset').fill('-30');
+ await page.locator('#apply').click();
+ await expect(page.locator('#timeline button')).toHaveText('1 · Révolution 360°');
+ await page.locator('#timeline button').click();
+ await page.locator('#finishSketch').click();
+ await expect(page.locator('#axis-offset')).toHaveValue('-30');
+ await page.locator('#angle').fill('180');
+ await page.locator('#apply').click();
+ await expect(page.locator('#timeline button')).toHaveText('1 · Révolution 180°');
+ await expect(page.locator('#bodyTree')).toHaveText('Modèle actif');
+});
